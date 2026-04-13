@@ -1,0 +1,58 @@
+# See https://help.github.com/articles/ignoring-files/ for more about ignoring files.
+
+# dependencies
+/node_modules
+/.pnp
+.pnp.*
+.yarn/*
+!.yarn/patches
+!.yarn/plugins
+!.yarn/releases
+!.yarn/versions
+
+# testing
+/coverage
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/
+/playwright/.auth/
+
+# next.js
+/.next/
+/out/
+
+# production
+/build
+
+# misc
+.DS_Store
+*.pem
+*.tsbuildinfo
+next-env.d.ts
+.env*
+.vercel
+
+# Project specific exclusions (Large files and Docs)
+twenty-main.zip
+twenty-main/
+.agents/
+docs/
+reference/
+playwright/
+e2e/
+scripts/
+
+# Document and planning files
+*.docx
+*.xlsx
+*.csv
+*.png
+comparison.md
+features.md
+"developer guideline.md"
+GEMINI.md
+README.md
+
+# Prisma generated
+/src/generated/prisma

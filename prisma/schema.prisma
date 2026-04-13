@@ -1,0 +1,889 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// -----------------------------------------------------------------------------
+// Auth.js Models
+// -----------------------------------------------------------------------------
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// -----------------------------------------------------------------------------
+// Core CRM Models
+// -----------------------------------------------------------------------------
+
+enum UserRole {
+  OWNER
+  ADMIN
+  MANAGER
+  REP
+}
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String?   @unique
+  emailVerified DateTime?
+  image         String?
+  hashedPassword String?
+  role          UserRole  @default(REP)
+  isActive      Boolean   @default(true)
+  
+  tenantId      String?
+  tenant        Tenant?   @relation(fields: [tenantId], references: [id])
+
+  accounts      Account[]
+  sessions      Session[]
+
+  // Relations
+  contactsOwn   Contact[]  @relation("ContactOwner")
+  dealsOwn      Deal[]     @relation("DealOwner")
+  activities    Activity[]
+  notes         Note[]
+  auditLogs     AuditLog[]
+  leads         Lead[]     @relation("LeadOwner")
+  draftsAuthored  EmailDraft[] @relation("DraftAuthor")
+  draftsReviewed  EmailDraft[] @relation("DraftReviewer")
+
+  // Epic 4 relations
+  tasksAssigned   Task[]       @relation("TaskAssignee")
+  tasksCreated    Task[]       @relation("TaskCreator")
+  notifications   InAppNotification[] @relation("NotificationRecipient")
+
+  // Epic 5
+  sequenceSubscriptions SequenceSubscription[]
+
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+}
+
+model Tenant {
+  id        String   @id @default(cuid())
+  name      String
+  domain    String?
+  settings  Json?
+
+  users             User[]
+  companies         Company[]
+  contacts          Contact[]
+  leads             Lead[]
+  pipelines         Pipeline[]
+  deals             Deal[]
+  activities        Activity[]
+  notes             Note[]
+  tags              Tag[]
+  customFieldDefs   CustomFieldDef[]
+  auditLogs         AuditLog[]
+  emailDrafts       EmailDraft[]
+  
+  // Billing & Metrology
+  availableCredits  Int      @default(500)
+  creditResetAt     DateTime?
+  
+  // Enrichment
+  enrichmentJobs    EnrichmentJob[]
+  apiCreditUsage    ApiCreditUsage[]
+  apiCreditBudgets  ApiCreditBudget[]
+  duplicateCandidates DuplicateCandidate[]
+  leadScoringConfig LeadScoringConfig?
+  leadScoreHistory  LeadScoreHistory[]
+
+  // Epic 4 relations
+  tasks             Task[]
+  inAppNotifications InAppNotification[]
+
+  // Epic 5
+  sequences         Sequence[]
+  sequenceSteps     SequenceStep[]
+  sequenceSubscriptions SequenceSubscription[]
+
+  // Epic 7 — Credit consumption events
+  creditEvents      CreditEvent[]
+  
+  // Missing RLS Relations
+  pipelineStages        PipelineStage[]
+  tagAssociations      TagAssociation[]
+  enrichmentResults    EnrichmentResult[]
+  enrichmentFieldSources EnrichmentFieldSource[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Company {
+  id            String    @id @default(cuid())
+  tenantId      String
+  tenant        Tenant    @relation(fields: [tenantId], references: [id])
+  name          String
+  domain        String?
+  industry      String?
+  size          String?
+  linkedinUrl   String?
+  phone         String?
+  address       String?
+  customFields  Json?
+  
+  // Enrichment fields
+  revenue          Float?
+  fundingTotal     Float?
+  fundingStage     String?
+  employeeCount    Int?
+  techStack        Json?
+  foundedYear      Int?
+  headquarters     String?
+  socialProfiles   Json?
+  enrichmentStatus EnrichmentStatus @default(NOT_ENRICHED)
+  enrichedAt       DateTime?
+
+  // Premium Import Fields
+  type             String?
+  description      String?   @db.Text
+  source           String?
+
+  isDeleted     Boolean   @default(false)
+  
+  contacts      Contact[]
+  deals         Deal[]
+  activities    Activity[]
+  notes         Note[]
+
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([tenantId])
+}
+
+enum LifecycleStage {
+  SUBSCRIBER
+  LEAD
+  MQL
+  SQL
+  OPPORTUNITY
+  CUSTOMER
+  EVANGELIST
+}
+
+model Contact {
+  id             String          @id @default(cuid())
+  tenantId       String
+  tenant         Tenant          @relation(fields: [tenantId], references: [id])
+  companyId      String?
+  company        Company?        @relation(fields: [companyId], references: [id])
+  firstName      String
+  lastName       String
+  email          String?
+  phone          String?
+  title          String?
+  linkedinUrl    String?
+  avatarUrl      String?
+  lifecycleStage LifecycleStage  @default(SUBSCRIBER)
+  source         String?
+  score          Int             @default(0)
+  
+  // Premium Import Fields
+  location       String?
+  countryCode    String?
+  emailStatus    String?
+  summary        String?         @db.Text
+  importNotes    String?         @db.Text
+  
+  // Enrichment fields
+  enrichmentStatus EnrichmentStatus @default(NOT_ENRICHED)
+  enrichedAt       DateTime?
+  enrichmentSource Json?
+  socialProfiles   Json?
+  
+  ownerId        String?
+  owner          User?           @relation("ContactOwner", fields: [ownerId], references: [id])
+  
+  lastContactedAt DateTime?
+  lastActivityAt  DateTime?
+  customFields   Json?
+  
+  isDeleted      Boolean         @default(false)
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+
+  deals          Deal[]
+  activities     Activity[]
+  notes          Note[]
+  tagAssociations TagAssociation[] @relation("ContactTags")
+  leads          Lead[]          @relation("ContactLead")
+  sequenceSubscriptions SequenceSubscription[]
+
+  @@index([tenantId])
+  @@index([email])
+  @@index([tenantId, lifecycleStage])
+  @@index([tenantId, ownerId])
+}
+
+enum LeadStatus {
+  NEW
+  CONTACTED
+  QUALIFIED
+  UNQUALIFIED
+}
+
+model Lead {
+  id         String     @id @default(cuid())
+  tenantId   String
+  tenant     Tenant     @relation(fields: [tenantId], references: [id])
+  contactId  String?
+  contact    Contact?   @relation("ContactLead", fields: [contactId], references: [id])
+  status     LeadStatus @default(NEW)
+  source     String?
+  score      Int        @default(0)
+  
+  ownerId    String?
+  owner      User?      @relation("LeadOwner", fields: [ownerId], references: [id])
+  
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+
+  @@index([tenantId])
+}
+
+model Pipeline {
+  id         String   @id @default(cuid())
+  tenantId   String
+  tenant     Tenant   @relation(fields: [tenantId], references: [id])
+  name       String
+  isDefault  Boolean  @default(false)
+  
+  stages     PipelineStage[]
+  deals      Deal[]
+
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([tenantId])
+}
+
+model PipelineStage {
+  id          String   @id @default(cuid())
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id])
+  pipelineId  String
+  pipeline    Pipeline @relation(fields: [pipelineId], references: [id])
+  name        String
+  probability Int      @default(0)
+  sortOrder   Int      @default(0)
+  color       String?
+  
+  deals       Deal[]
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([pipelineId])
+  @@index([tenantId])
+}
+
+enum DealStatus {
+  OPEN
+  WON
+  LOST
+}
+
+model Deal {
+  id             String        @id @default(cuid())
+  tenantId       String
+  tenant         Tenant        @relation(fields: [tenantId], references: [id])
+  pipelineId     String
+  pipeline       Pipeline      @relation(fields: [pipelineId], references: [id])
+  stageId        String
+  stage          PipelineStage @relation(fields: [stageId], references: [id])
+  
+  companyId      String?
+  company        Company?      @relation(fields: [companyId], references: [id])
+  contactId      String?
+  contact        Contact?      @relation(fields: [contactId], references: [id])
+  ownerId        String?
+  owner          User?         @relation("DealOwner", fields: [ownerId], references: [id])
+  
+  title          String
+  value          Float         @default(0)
+  currency       String        @default("USD")
+  expectedClose  DateTime?
+  status         DealStatus    @default(OPEN)
+  priorityScore  Int           @default(10)
+  customFields   Json?
+  
+  isDeleted      Boolean       @default(false)
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+
+  activities     Activity[]
+  notes          Note[]
+  tagAssociations TagAssociation[] @relation("DealTags")
+  sequenceSubscriptions SequenceSubscription[]
+
+  @@index([tenantId])
+  @@index([tenantId, stageId])
+  @@index([tenantId, ownerId])
+  @@index([priorityScore(sort: Desc)])
+}
+
+enum ActivityType {
+  CALL
+  EMAIL
+  MEETING
+  TASK
+}
+
+enum ActivityDirection {
+  INBOUND
+  OUTBOUND
+  NONE
+}
+
+model Activity {
+  id         String            @id @default(cuid())
+  tenantId   String
+  tenant     Tenant            @relation(fields: [tenantId], references: [id])
+  type       ActivityType
+  direction  ActivityDirection @default(NONE)
+  subject    String
+  body       String?           @db.Text
+  duration   Int?              // in minutes
+  date       DateTime
+  
+  userId     String?
+  user       User?             @relation(fields: [userId], references: [id])
+  contactId  String?
+  contact    Contact?          @relation(fields: [contactId], references: [id])
+  companyId  String?
+  company    Company?          @relation(fields: [companyId], references: [id])
+  dealId     String?
+  deal       Deal?             @relation(fields: [dealId], references: [id])
+
+  createdAt  DateTime          @default(now())
+  updatedAt  DateTime          @updatedAt
+
+  @@index([tenantId])
+  @@index([contactId])
+  @@index([dealId])
+  @@index([userId])
+}
+
+model Note {
+  id         String   @id @default(cuid())
+  tenantId   String
+  tenant     Tenant   @relation(fields: [tenantId], references: [id])
+  body       String   @db.Text
+  
+  userId     String?
+  user       User?    @relation(fields: [userId], references: [id])
+  contactId  String?
+  contact    Contact? @relation(fields: [contactId], references: [id])
+  companyId  String?
+  company    Company? @relation(fields: [companyId], references: [id])
+  dealId     String?
+  deal       Deal?    @relation(fields: [dealId], references: [id])
+
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([tenantId])
+  @@index([contactId])
+  @@index([dealId])
+}
+
+model Tag {
+  id         String   @id @default(cuid())
+  tenantId   String
+  tenant     Tenant   @relation(fields: [tenantId], references: [id])
+  name       String
+  color      String?
+  
+  associations TagAssociation[]
+
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([tenantId])
+}
+
+model TagAssociation {
+  id         String   @id @default(cuid())
+  tenantId   String
+  tenant     Tenant   @relation(fields: [tenantId], references: [id])
+  tagId      String
+  tag        Tag      @relation(fields: [tagId], references: [id])
+  entityType String   // "Contact", "Deal", etc.
+  entityId   String
+  
+  contact    Contact? @relation("ContactTags", fields: [entityId], references: [id], map: "tag_contact_fk", onDelete: Cascade)
+  deal       Deal?    @relation("DealTags", fields: [entityId], references: [id], map: "tag_deal_fk", onDelete: Cascade)
+
+  createdAt  DateTime @default(now())
+
+  @@index([tagId])
+  @@index([tenantId])
+  @@index([entityType, entityId])
+}
+
+model CustomFieldDef {
+  id          String   @id @default(cuid())
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id])
+  entityType  String   // "Contact", "Company", "Deal"
+  fieldName   String
+  fieldType   String   // "text", "number", "select", "date"
+  options     Json?    // For select type
+  isRequired  Boolean  @default(false)
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([tenantId, entityType])
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id])
+  userId      String?
+  user        User?    @relation(fields: [userId], references: [id])
+  entityType  String
+  entityId    String
+  action      String   // "CREATE", "UPDATE", "DELETE"
+  changes     Json?
+  ipAddress   String?
+
+  createdAt   DateTime @default(now())
+
+  @@index([tenantId])
+  @@index([entityType, entityId])
+}
+
+// -----------------------------------------------------------------------------
+// Sub-Project 2: Data Enrichment Models
+// -----------------------------------------------------------------------------
+
+enum EnrichmentStatus {
+  NOT_ENRICHED
+  PENDING
+  ENRICHED
+  PARTIALLY_ENRICHED
+  FAILED
+  STALE
+}
+
+enum JobStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+  PARTIAL
+}
+
+enum ProviderStatus {
+  SUCCESS
+  FAILED
+  SKIPPED
+}
+
+enum MatchType {
+  EMAIL
+  LINKEDIN
+  FUZZY_NAME
+  DOMAIN_NAME
+  COMPANY_NAME
+  PHONE
+}
+
+enum DuplicateStatus {
+  PENDING
+  MERGED
+  DISMISSED
+}
+
+model EnrichmentJob {
+  id                String    @id @default(cuid())
+  tenantId          String
+  tenant            Tenant    @relation(fields: [tenantId], references: [id])
+  entityType        String    // "Contact" | "Company"
+  entityId          String
+  status            JobStatus @default(PENDING)
+  priority          Int       @default(2)
+  providersAttempted Json?
+  resultSummary     Json?
+  error             String?   @db.Text
+  
+  createdAt         DateTime  @default(now())
+  completedAt       DateTime?
+
+  results           EnrichmentResult[]
+
+  @@index([tenantId])
+  @@index([status])
+}
+
+model EnrichmentResult {
+  id              String         @id @default(cuid())
+  tenantId        String
+  tenant          Tenant         @relation(fields: [tenantId], references: [id])
+  jobId           String
+  job             EnrichmentJob  @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  provider        String         // "APOLLO" | "HUNTER" | "ROCKETREACH"
+  status          ProviderStatus
+  fieldsEnriched  Json?
+  rawResponse     Json?
+  creditsUsed     Float          @default(0)
+  responseTimeMs  Int?
+
+  createdAt       DateTime       @default(now())
+
+  @@index([jobId])
+  @@index([tenantId])
+}
+
+model EnrichmentFieldSource {
+  id          String   @id @default(cuid())
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id])
+  entityType  String
+  entityId    String
+  fieldName   String
+  provider    String
+  value       String?  @db.Text
+  confidence  Float?
+  
+  enrichedAt  DateTime @default(now())
+
+  @@index([entityType, entityId])
+  @@index([tenantId])
+}
+
+model ApiCreditUsage {
+  id          String   @id @default(cuid())
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id])
+  provider    String
+  creditsUsed Float
+  operation   String
+  entityType  String?
+  entityId    String?
+  costUsd     Float    @default(0)
+
+  createdAt   DateTime @default(now())
+
+  @@index([tenantId])
+}
+
+model ApiCreditBudget {
+  id                String   @id @default(cuid())
+  tenantId          String
+  tenant            Tenant   @relation(fields: [tenantId], references: [id])
+  provider          String
+  monthlyLimit      Float
+  alertThresholdPct Float    @default(80)
+  isActive          Boolean  @default(true)
+
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([tenantId])
+}
+
+model DuplicateCandidate {
+  id          String          @id @default(cuid())
+  tenantId    String
+  tenant      Tenant          @relation(fields: [tenantId], references: [id])
+  entityType  String
+  entityIdA   String
+  entityIdB   String
+  matchType   MatchType
+  confidence  Float
+  status      DuplicateStatus @default(PENDING)
+  resolvedBy  String?
+  resolvedAt  DateTime?
+
+  createdAt   DateTime        @default(now())
+
+  @@index([tenantId])
+  @@index([status])
+}
+
+model LeadScoringConfig {
+  id                String   @id @default(cuid())
+  tenantId          String   @unique
+  tenant            Tenant   @relation(fields: [tenantId], references: [id])
+  fieldWeights      Json?    // Stores weights for profile/company fields
+  engagementWeights Json?    // Stores weights for activities
+  decayRate         Float    @default(0.05)
+  scoringModel      String   @default("WEIGHTED") // "WEIGHTED" | "ML"
+  isActive          Boolean  @default(true)
+
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@index([tenantId])
+}
+
+model LeadScoreHistory {
+  id                  String   @id @default(cuid())
+  tenantId            String
+  tenant              Tenant   @relation(fields: [tenantId], references: [id])
+  contactId           String
+  oldScore            Int
+  newScore            Int
+  reason              String?
+  contributingFactors Json?
+
+  scoredAt            DateTime @default(now())
+
+  @@index([contactId])
+  @@index([tenantId])
+}
+
+// -----------------------------------------------------------------------------
+// Sub-Project 3: Email Sync & Approval Models
+// -----------------------------------------------------------------------------
+
+enum EmailDraftStatus {
+  DRAFT
+  PENDING_REVIEW
+  APPROVED
+  REJECTED
+  SENT
+  FAILED
+}
+
+model EmailDraft {
+  id          String            @id @default(cuid())
+  tenantId    String
+  tenant      Tenant            @relation(fields: [tenantId], references: [id])
+
+  authorId    String
+  author      User              @relation("DraftAuthor", fields: [authorId], references: [id])
+
+  reviewerId  String?
+  reviewer    User?             @relation("DraftReviewer", fields: [reviewerId], references: [id])
+
+  contactId   String?
+  dealId      String?
+
+  subject     String
+  body        String            @db.Text
+  toEmail     String
+
+  status      EmailDraftStatus  @default(DRAFT)
+  rejectionNote String?         @db.Text
+
+  // OAuth account used for dispatch (links to Account model)
+  accountId   String?
+
+  submittedAt DateTime?
+  approvedAt  DateTime?
+  sentAt      DateTime?
+
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+
+  @@index([tenantId])
+  @@index([tenantId, status])
+  @@index([authorId])
+  @@index([reviewerId])
+}
+
+// -----------------------------------------------------------------------------
+// Epic 4: Collaborative Work & Timeline Unification Models
+// -----------------------------------------------------------------------------
+
+enum TaskStatus {
+  TODO
+  IN_PROGRESS
+  DONE
+}
+
+enum TaskPriority {
+  LOW
+  MEDIUM
+  HIGH
+}
+
+model Task {
+  id                String        @id @default(cuid())
+  tenantId          String
+  tenant            Tenant        @relation(fields: [tenantId], references: [id])
+  title             String
+  description       String?       @db.Text
+  status            TaskStatus    @default(TODO)
+  priority          TaskPriority  @default(MEDIUM)
+  dueDate           DateTime?
+
+  assigneeId        String?
+  assignee          User?         @relation("TaskAssignee", fields: [assigneeId], references: [id])
+  createdBy         String
+  creator           User          @relation("TaskCreator", fields: [createdBy], references: [id])
+
+  // Polymorphic link to any entity
+  relatedEntityType String?       // "Contact" | "Company" | "Deal"
+  relatedEntityId   String?
+
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+
+  @@index([tenantId])
+  @@index([tenantId, assigneeId])
+  @@index([relatedEntityType, relatedEntityId])
+}
+
+model InAppNotification {
+  id                String   @id @default(cuid())
+  tenantId          String
+  tenant            Tenant   @relation(fields: [tenantId], references: [id])
+
+  recipientId       String
+  recipient         User     @relation("NotificationRecipient", fields: [recipientId], references: [id])
+
+  senderId          String?
+  type              String   // "MENTION" | "TASK_ASSIGNED"
+  message           String
+  read              Boolean  @default(false)
+
+  relatedEntityType String?
+  relatedEntityId   String?
+
+  createdAt         DateTime @default(now())
+
+  @@index([tenantId, recipientId, read])
+}
+
+// -----------------------------------------------------------------------------
+// Epic 5: Sequence Models
+// -----------------------------------------------------------------------------
+
+model Sequence {
+  id          String   @id @default(cuid())
+  tenantId    String
+  tenant      Tenant   @relation(fields: [tenantId], references: [id])
+  name        String
+  description String?  @db.Text
+  isActive    Boolean  @default(false)
+  canvasState Json?    // Stores raw React Flow Nodes/Edges
+
+  steps       SequenceStep[]
+  subscriptions SequenceSubscription[]
+
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([tenantId])
+}
+
+enum SequenceStepType {
+  EMAIL
+  DELAY
+}
+
+model SequenceStep {
+  id              String           @id @default(cuid())
+  tenantId        String
+  tenant          Tenant           @relation(fields: [tenantId], references: [id])
+  sequenceId      String
+  sequence        Sequence         @relation(fields: [sequenceId], references: [id], onDelete: Cascade)
+  type            SequenceStepType
+  
+  // Type-specific fields
+  delayMinutes    Int?
+  templateSubject String?
+  templateBody    String?          @db.Text
+  
+  // Link to next step forming a directed graph
+  nextStepId      String?
+
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+
+  @@index([tenantId, sequenceId])
+}
+
+enum SequenceStatus {
+  ACTIVE
+  HALTED
+  COMPLETED
+}
+
+model SequenceSubscription {
+  id              String         @id @default(cuid())
+  tenantId        String
+  tenant          Tenant         @relation(fields: [tenantId], references: [id])
+  sequenceId      String
+  sequence        Sequence       @relation(fields: [sequenceId], references: [id])
+  
+  // The subscriber
+  contactId       String?
+  contact         Contact?       @relation(fields: [contactId], references: [id])
+  dealId          String?
+  deal            Deal?          @relation(fields: [dealId], references: [id])
+  userId          String?        // Enrolling user
+  user            User?          @relation(fields: [userId], references: [id])
+
+  // Current execution state
+  currentStepId   String?
+  status          SequenceStatus @default(ACTIVE)
+  haltReason      String?
+  nextExecutionAt DateTime?
+
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+
+  @@index([tenantId, sequenceId])
+  @@index([tenantId, status, nextExecutionAt])
+}
+
+// -----------------------------------------------------------------------------
+// Epic 7: Credit Consumption Events
+// -----------------------------------------------------------------------------
+
+model CreditEvent {
+  id        String   @id @default(cuid())
+  tenantId  String
+  tenant    Tenant   @relation(fields: [tenantId], references: [id])
+  action    String   // e.g., "ENRICHMENT_API", "EMAIL_SEQUENCE"
+
+  createdAt DateTime @default(now())
+
+  @@index([tenantId])
+  @@index([tenantId, createdAt(sort: Desc)])
+}
